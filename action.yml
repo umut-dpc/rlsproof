@@ -1,0 +1,113 @@
+name: "rlsproof Static Security Scan"
+description: "Defensive local static scanner for Supabase PostgreSQL RLS migrations, secrets, Edge Function JWT gates, and OWASP API4 AI endpoints."
+
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  path:
+    description: "Target repository or SQL path to scan"
+    required: false
+    default: "."
+  format:
+    description: "Output report format (md, json, sarif)"
+    required: false
+    default: "sarif"
+  output:
+    description: "Output report file path"
+    required: false
+    default: "rlsproof-report.sarif"
+  fail-on:
+    description: "Minimum severity to fail the step (critical, high, medium, low, none)"
+    required: false
+    default: "high"
+  baseline:
+    description: "Optional baseline JSON path to suppress known findings"
+    required: false
+    default: ""
+  strict-unsupported:
+    description: "Fail if unsupported SQL statements are encountered (true/false)"
+    required: false
+    default: "false"
+  node-version:
+    description: "Node.js version to configure via actions/setup-node"
+    required: false
+    default: "22"
+
+outputs:
+  findings-count:
+    description: "Total active findings count"
+    value: ${{ steps.run-rlsproof.outputs.findings_count }}
+  critical-count:
+    description: "Critical findings count"
+    value: ${{ steps.run-rlsproof.outputs.critical_count }}
+  high-count:
+    description: "High findings count"
+    value: ${{ steps.run-rlsproof.outputs.high_count }}
+  unsupported-count:
+    description: "Unsupported SQL statements count"
+    value: ${{ steps.run-rlsproof.outputs.unsupported_count }}
+  report-path:
+    description: "Generated report path"
+    value: ${{ steps.run-rlsproof.outputs.report_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install rlsproof dependencies
+      shell: bash
+      run: |
+        cd "${{ github.action_path }}"
+        npm ci --omit=dev
+
+    - name: Run rlsproof scan
+      id: run-rlsproof
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_STRICT_UNSUPPORTED: ${{ inputs.strict-unsupported }}
+      run: |
+        set -euo pipefail
+        SUMMARY_TMP="$(mktemp)"
+        trap 'rm -f "$SUMMARY_TMP"' EXIT
+
+        ARGS=(scan "$INPUT_PATH" --format "$INPUT_FORMAT" --out "$INPUT_OUTPUT" --summary-out "$SUMMARY_TMP" --fail-on "$INPUT_FAIL_ON" --quiet)
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=(--baseline "$INPUT_BASELINE")
+        fi
+        if [ "$INPUT_STRICT_UNSUPPORTED" = "true" ]; then
+          ARGS+=(--strict-unsupported)
+        fi
+
+        set +e
+        node "${{ github.action_path }}/bin/rlsproof.js" "${ARGS[@]}"
+        SCAN_EXIT=$?
+        set -e
+
+        if [ "$SCAN_EXIT" -eq 2 ] || [ ! -s "$SUMMARY_TMP" ] || [ ! -f "$INPUT_OUTPUT" ]; then
+          echo "::error::rlsproof failed to produce a valid report (exit code: $SCAN_EXIT)"
+          exit 2
+        fi
+
+        node -e '
+          const fs = require("fs");
+          const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `findings_count=${data.summary.total}\n`);
+          fs.appendFileSync(out, `critical_count=${data.summary.critical}\n`);
+          fs.appendFileSync(out, `high_count=${data.summary.high}\n`);
+          fs.appendFileSync(out, `unsupported_count=${data.unsupportedCount}\n`);
+          fs.appendFileSync(out, `report_path=${process.argv[2]}\n`);
+        ' "$SUMMARY_TMP" "$INPUT_OUTPUT"
+
+        exit "$SCAN_EXIT"

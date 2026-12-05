@@ -1,0 +1,52 @@
+{
+  "name": "rlsproof",
+  "version": "1.0.0",
+  "description": "Defensive local-only static analyzer for Supabase PostgreSQL RLS state graphs, secrets, Edge Function JWT gates, and OWASP API4 AI endpoint cost protection.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "rlsproof": "./bin/rlsproof.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "gate0": "node scripts/gate0-libpg-query.mjs",
+    "eval:repos": "node scripts/eval-repos.mjs",
+    "prepublishOnly": "npm test"
+  },
+  "keywords": [
+    "supabase",
+    "postgresql",
+    "rls",
+    "security",
+    "owasp-api4",
+    "static-analysis",
+    "sarif"
+  ],
+  "author": "Umit Dopac",
+  "homepage": "https://github.com/umut-dpc/rlsproof#readme",
+  "bugs": {
+    "url": "https://github.com/umut-dpc/rlsproof/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/umut-dpc/rlsproof"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "action.yml",
+    "README.md",
+    "CALIBRATION.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "libpg-query": "18.3.0"
+  }
+}

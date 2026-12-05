@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22", "24"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Gate 0 (libpg-query WASM)
+        run: npm run gate0
+
+      - name: Run unit & fixture tests
+        run: npm test
+
+      - name: Tarball install & CLI smoke test
+        run: |
+          PKG_FILE="$(npm pack --silent)"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR" "$PKG_FILE"' EXIT
+          npm --prefix "$TMP_DIR" install --no-save --omit=dev "./$PKG_FILE"
+          "$TMP_DIR/node_modules/.bin/rlsproof" fixtures/RLS_DISABLED/good --format json --summary-out "$TMP_DIR/summary.json" --quiet
+          set +e
+          "$TMP_DIR/node_modules/.bin/rlsproof" scan fixtures/RLS_DISABLED/bad --format sarif --out "$TMP_DIR/out.sarif" --quiet
+          BAD_EXIT=$?
+          set -e
+          test "$BAD_EXIT" -eq 1
+          test -s "$TMP_DIR/out.sarif"
+          test -s "$TMP_DIR/summary.json"
+
+  action-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Composite Action smoke test (clean fixture)
+        id: good_scan
+        uses: ./
+        with:
+          path: fixtures/RLS_DISABLED/good
+          format: sarif
+          output: good-report.sarif
+          fail-on: high
+
+      - name: Verify clean fixture Action outputs
+        shell: bash
+        run: |
+          test "${{ steps.good_scan.outputs.findings-count }}" = "0"
+          test "${{ steps.good_scan.outputs.critical-count }}" = "0"
+          test "${{ steps.good_scan.outputs.high-count }}" = "0"
+          test "${{ steps.good_scan.outputs.unsupported-count }}" = "0"
+          test "${{ steps.good_scan.outputs.report-path }}" = "good-report.sarif"
+          test -s "good-report.sarif"
+
+      - name: Composite Action smoke test (vulnerable fixture)
+        id: bad_scan
+        continue-on-error: true
+        uses: ./
+        with:
+          path: fixtures/RLS_DISABLED/bad
+          format: sarif
+          output: bad-report.sarif
+          fail-on: high
+
+      - name: Verify vulnerable fixture Action outputs and failure outcome
+        shell: bash
+        run: |
+          test "${{ steps.bad_scan.outcome }}" = "failure"
+          test "${{ steps.bad_scan.outputs.critical-count }}" -ge 1
+          test "${{ steps.bad_scan.outputs.findings-count }}" -ge 1
+          test "${{ steps.bad_scan.outputs.report-path }}" = "bad-report.sarif"
+          test -s "bad-report.sarif"
